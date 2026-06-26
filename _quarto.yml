@@ -1,0 +1,31 @@
+project:
+  type: website
+
+resources:
+  - styles.css
+
+website:
+  title: Basketball Games
+  navbar:
+    right:
+      - text: Home
+        href: index.html
+      - text: Scores
+        href: scores.html
+      - text: CSV
+        href: heatmap_counts.csv
+
+output-dir: _site
+
+execute:
+  echo: false
+  warning: false
+  error: false
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    code-fold: false
+    css:
+      - styles.css

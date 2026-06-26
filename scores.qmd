@@ -1,0 +1,234 @@
+---
+title: "Scores & Games Calendar"
+author: "Kinson Gao"
+format: html
+---
+
+This report reads the game scores dataset, displays the cleaned table, and shows the interactive Magma heatmap with marginal histograms.
+
+[Home](index.html)
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+library(readr)
+library(dplyr)
+library(plotly)
+
+# Prefer a lightweight magma palette (viridisLite) if installed.
+if (requireNamespace("viridisLite", quietly = TRUE)) {
+  pal <- viridisLite::magma(256)
+} else if (requireNamespace("viridis", quietly = TRUE)) {
+  pal <- viridis::magma(256)
+} else {
+  pal <- NULL
+}
+
+games <- read_csv("Games.csv")
+```
+
+---
+
+**Insights**
+
+```{r echo=FALSE}
+tot_games <- nrow(games)
+years <- range(as.Date(games$gameDate, format="%Y-%m-%d"), na.rm = TRUE)
+unique_scores <- games %>% mutate(pair = paste0(homeScore, '-', awayScore)) %>% distinct(pair) %>% nrow()
+
+top_bins <- games %>% count(homeScore, awayScore, sort = TRUE) %>% slice_head(n = 5)
+
+cat('<div class="insights">')
+cat(sprintf('<div class="insight"><div class="label">Total games</div><div class="value">%s</div></div>', format(tot_games, big.mark=',')))
+cat(sprintf('<div class="insight"><div class="label">Unique score pairs</div><div class="value">%s</div></div>', format(unique_scores, big.mark=',')))
+cat(sprintf('<div class="insight"><div class="label">Years</div><div class="value">%s — %s</div></div>', format(years[1], '%Y'), format(years[2], '%Y')))
+cat('</div>')
+
+cat('<p style="margin-top:0.8rem;">Top score pairs:</p>')
+cat('<ul>')
+for (i in seq_len(nrow(top_bins))) {
+  row <- top_bins[i,]
+  cat(sprintf('<li>%s - %s (%s games)</li>', row$homeScore, row$awayScore, row$n))
+}
+cat('</ul>')
+```
+
+---
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+# Build the heatmap dataset and matrix
+scores <- games %>% select(homeScore, awayScore) %>% filter(!is.na(homeScore), !is.na(awayScore))
+
+binwidth <- 1
+scores <- scores %>% mutate(xmid = floor(homeScore / binwidth) * binwidth + binwidth / 2, ymid = floor(awayScore / binwidth) * binwidth + binwidth / 2)
+
+bin_counts <- scores %>% count(xmid, ymid, name = 'games')
+
+x_vals <- seq(floor(min(scores$homeScore)), ceiling(max(scores$homeScore)), by = binwidth) + binwidth/2
+y_vals <- seq(floor(min(scores$awayScore)), ceiling(max(scores$awayScore)), by = binwidth) + binwidth/2
+grid <- expand.grid(xmid = x_vals, ymid = y_vals)
+grid_counts <- grid %>% left_join(bin_counts, by = c('xmid','ymid')) %>% mutate(games = coalesce(games, 0))
+
+x_coords <- sort(unique(grid_counts$xmid))
+y_coords <- sort(unique(grid_counts$ymid))
+z_mat <- matrix(0, nrow = length(y_coords), ncol = length(x_coords))
+text_mat <- matrix('', nrow = length(y_coords), ncol = length(x_coords))
+grid_counts <- grid_counts %>% mutate(ix = match(xmid, x_coords), iy = match(ymid, y_coords))
+valid <- !is.na(grid_counts$ix) & !is.na(grid_counts$iy)
+if (any(valid)) {
+  ind <- cbind(grid_counts$iy[valid], grid_counts$ix[valid])
+  z_mat[ind] <- grid_counts$games[valid]
+  text_mat[ind] <- paste0('Home: ', grid_counts$xmid[valid], '<br>Away: ', grid_counts$ymid[valid], '<br>Games: ', grid_counts$games[valid])
+}
+
+if (!is.null(pal)) {
+  p_main <- plot_ly(x = x_coords, y = y_coords, z = z_mat, type = 'heatmap', colors = pal, zsmooth = 'false', text = text_mat, hoverinfo = 'text', showscale = TRUE)
+} else {
+  p_main <- plot_ly(x = x_coords, y = y_coords, z = z_mat, type = 'heatmap', colorscale = 'Magma', zsmooth = 'false', text = text_mat, hoverinfo = 'text', showscale = TRUE)
+}
+
+p_top <- plot_ly(x = x_coords, y = colSums(z_mat), type = 'bar', marker = list(color = 'rgba(0,0,0,0.6)')) %>% layout(yaxis = list(title = 'Count', showgrid = FALSE), xaxis = list(showticklabels = FALSE))
+p_right <- plot_ly(x = rowSums(z_mat), y = y_coords, type = 'bar', orientation = 'h', marker = list(color = 'rgba(0,0,0,0.6)')) %>% layout(xaxis = list(title = 'Count', showgrid = FALSE), yaxis = list(showticklabels = FALSE))
+
+min_x <- min(x_coords); max_x <- max(x_coords); min_y <- min(y_coords); max_y <- max(y_coords)
+unique_scores <- nrow(distinct(scores, paste0(homeScore, '-', awayScore)))
+
+combined <- subplot(
+  subplot(p_top, plotly_empty(), nrows = 1, widths = c(0.76, 0.24)),
+  subplot(p_main, p_right, nrows = 1, widths = c(0.76, 0.24)),
+  nrows = 2,
+  heights = c(0.18, 0.82),
+  shareX = TRUE
+) %>% layout(
+  title = 'Scorigami-style: Home vs Visitor PTS',
+  xaxis = list(title = 'Home PTS', dtick = 5),
+  yaxis = list(title = 'Visitor PTS', dtick = 5),
+  annotations = list(list(x = mean(range(x_coords)), y = mean(range(y_coords)), text = paste0('<b>', format(unique_scores, big.mark=','), '</b><br>unique scores'), showarrow = FALSE, font = list(size = 18, color = 'white'))),
+  shapes = list(list(type = 'line', x0 = min_x, x1 = max_x, y0 = min_y, y1 = max_y, line = list(color = 'white', width = 1)))
+)
+
+config(combined, displayModeBar = TRUE, modeBarButtonsToAdd = list('toImage'))
+
+# Write the CSV export into the site folder
+output_path <- file.path("_site", "heatmap_counts.csv")
+dir.create(dirname(output_path), recursive = TRUE, showWarnings = FALSE)
+write.csv(grid_counts, output_path, row.names = FALSE)
+
+combined
+```
+
+# Prefer a lightweight magma palette (viridisLite) if installed.
+use_pal <- FALSE
+if (requireNamespace("viridisLite", quietly = TRUE)) {
+  pal <- viridisLite::magma(256)
+  use_pal <- TRUE
+} else if (requireNamespace("viridis", quietly = TRUE)) {
+  pal <- viridis::magma(256)
+  use_pal <- TRUE
+} else {
+  pal <- NULL
+  use_pal <- FALSE
+}
+
+# Read full dataset (server-side reactive will filter)
+games_full <- read_csv('Games.csv')
+
+if (exists('output')) {
+output$downloadData <- downloadHandler(
+  filename = function() { paste0('heatmap_counts_', Sys.Date(), '.csv') },
+  content = function(file) {
+    # Recompute current grid_counts and write
+    bw <- isolate(input$binwidth)
+    yrs <- isolate(input$yearRange)
+    gt <- isolate(input$gameType)
+    gf <- games_full
+    if (!is.na(yrs[1]) && !is.na(yrs[2]) && 'gameDate' %in% names(gf)) {
+      gf <- gf %>% filter(as.numeric(format(as.Date(gameDate), '%Y')) >= yrs[1], as.numeric(format(as.Date(gameDate), '%Y')) <= yrs[2])
+    }
+    if (!is.null(gt) && gt != 'All' && 'gameType' %in% names(gf)) gf <- gf %>% filter(gameType == gt)
+
+    scores <- gf %>% select(homeScore, awayScore) %>% filter(!is.na(homeScore), !is.na(awayScore))
+    scores <- scores %>% mutate(xmid = floor(homeScore / bw) * bw + bw / 2, ymid = floor(awayScore / bw) * bw + bw / 2)
+    bin_counts <- scores %>% count(xmid, ymid, name = 'games')
+    x_vals <- seq(floor(min(scores$homeScore)), ceiling(max(scores$homeScore)), by = bw) + bw/2
+    y_vals <- seq(floor(min(scores$awayScore)), ceiling(max(scores$awayScore)), by = bw) + bw/2
+    grid <- expand.grid(xmid = x_vals, ymid = y_vals)
+    grid_counts <- grid %>% left_join(bin_counts, by = c('xmid','ymid')) %>% mutate(games = coalesce(games, 0))
+    write.csv(grid_counts, file, row.names = FALSE)
+  }
+)
+
+output$mainPlot <- renderPlotly({
+  bw <- input$binwidth
+  yrs <- input$yearRange
+  gt <- input$gameType
+
+  gf <- games_full
+  if (!is.na(yrs[1]) && !is.na(yrs[2]) && 'gameDate' %in% names(gf)) {
+    gf <- gf %>% filter(as.numeric(format(as.Date(gameDate), '%Y')) >= yrs[1], as.numeric(format(as.Date(gameDate), '%Y')) <= yrs[2])
+  }
+  if (!is.null(gt) && gt != 'All' && 'gameType' %in% names(gf)) gf <- gf %>% filter(gameType == gt)
+
+  scores <- gf %>% select(homeScore, awayScore) %>% filter(!is.na(homeScore), !is.na(awayScore))
+  scores <- scores %>% mutate(xmid = floor(homeScore / bw) * bw + bw / 2, ymid = floor(awayScore / bw) * bw + bw / 2)
+  bin_counts <- scores %>% count(xmid, ymid, name = 'games')
+  x_vals <- seq(floor(min(scores$homeScore)), ceiling(max(scores$homeScore)), by = bw) + bw/2
+  y_vals <- seq(floor(min(scores$awayScore)), ceiling(max(scores$awayScore)), by = bw) + bw/2
+  grid <- expand.grid(xmid = x_vals, ymid = y_vals)
+  grid_counts <- grid %>% left_join(bin_counts, by = c('xmid','ymid')) %>% mutate(games = coalesce(games, 0))
+
+  x_coords <- sort(unique(grid_counts$xmid))
+  y_coords <- sort(unique(grid_counts$ymid))
+  z_mat <- matrix(0, nrow = length(y_coords), ncol = length(x_coords))
+  text_mat <- matrix('', nrow = length(y_coords), ncol = length(x_coords))
+  grid_counts <- grid_counts %>% mutate(ix = match(xmid, x_coords), iy = match(ymid, y_coords))
+  valid <- !is.na(grid_counts$ix) & !is.na(grid_counts$iy)
+  if (any(valid)) {
+    inds <- cbind(grid_counts$iy[valid], grid_counts$ix[valid])
+    z_mat[inds] <- grid_counts$games[valid]
+    text_mat[inds] <- paste0('Home: ', grid_counts$xmid[valid], '<br>Away: ', grid_counts$ymid[valid], '<br>Games: ', grid_counts$games[valid])
+  }
+
+  if (use_pal) {
+    p_main <- plot_ly(x = x_coords, y = y_coords, z = z_mat, type = 'heatmap', colors = pal, zsmooth = 'false', text = text_mat, hoverinfo = 'text', showscale = TRUE)
+  } else {
+    p_main <- plot_ly(x = x_coords, y = y_coords, z = z_mat, type = 'heatmap', colorscale = 'Magma', zsmooth = 'false', text = text_mat, hoverinfo = 'text', showscale = TRUE)
+  }
+
+  top_counts <- colSums(z_mat)
+  top_hist <- plot_ly(x = x_coords, y = top_counts, type = 'bar', marker = list(color = 'rgba(0,0,0,0.6)')) %>% layout(yaxis = list(title = 'Count', showgrid = FALSE), xaxis = list(showticklabels = FALSE))
+  right_counts <- rowSums(z_mat)
+  right_hist <- plot_ly(x = right_counts, y = y_coords, type = 'bar', orientation = 'h', marker = list(color = 'rgba(0,0,0,0.6)')) %>% layout(xaxis = list(title = 'Count', showgrid = FALSE), yaxis = list(showticklabels = FALSE))
+
+  combined <- subplot(
+    subplot(top_hist, plotly_empty(), nrows = 1, widths = c(0.76, 0.24)),
+    subplot(p_main, right_hist, nrows = 1, widths = c(0.76, 0.24)),
+    nrows = 2,
+    heights = c(0.18, 0.82),
+    shareX = TRUE
+  )
+
+  unique_scores <- nrow(distinct(gf, paste0(homeScore, '-', awayScore)))
+  min_x <- min(x_coords); max_x <- max(x_coords); min_y <- min(y_coords); max_y <- max(y_coords)
+
+  combined <- combined %>% layout(
+    title = 'Scorigami-style: Home vs Visitor PTS',
+    xaxis = list(title = 'Home PTS', dtick = 5),
+    yaxis = list(title = 'Visitor PTS', dtick = 5),
+    annotations = list(
+      list(
+        x = mean(range(x_coords)),
+        y = mean(range(y_coords)),
+        text = paste0('<b>', format(unique_scores, big.mark=','), '</b><br>unique scores'),
+        showarrow = FALSE,
+        font = list(size = 18, color = 'white')
+      )
+    ),
+    shapes = list(
+      list(type = 'line', x0 = min_x, x1 = max_x, y0 = min_y, y1 = max_y, line = list(color = 'white', width = 1))
+    )
+  )
+
+  # Ensure modebar has the image download button
+  config(combined, displayModeBar = TRUE, modeBarButtonsToAdd = list('toImage'))
+})
+}
+```

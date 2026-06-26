@@ -1,0 +1,28 @@
+---
+title: "Scorigami — Home vs Visitor PTS"
+format: html
+---
+
+This site shows a simplified scorigami-style 2D binned heatmap of Home vs Visitor points.
+
+- View the interactive report: [Scores & Games Calendar](scores.html)
+- Download the processed counts: [heatmap_counts.csv](heatmap_counts.csv)
+
+```{r echo=FALSE}
+library(readr)
+library(dplyr)
+games <- read_csv("Games.csv")
+
+binwidth <- 1
+summary_counts <- games %>%
+  filter(!is.na(homeScore), !is.na(awayScore)) %>%
+  mutate(
+    xmid = floor(homeScore / binwidth) * binwidth + binwidth/2,
+    ymid = floor(awayScore / binwidth) * binwidth + binwidth/2
+  ) %>%
+  count(xmid, ymid, name = 'games')
+
+site_file <- file.path("_site", "heatmap_counts.csv")
+dir.create(dirname(site_file), recursive = TRUE, showWarnings = FALSE)
+write.csv(summary_counts, site_file, row.names = FALSE)
+```
